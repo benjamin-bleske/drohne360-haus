@@ -116,6 +116,7 @@ async function loadSplat() {
   const bytes = await fetchWithProgress("splat.sog", (loaded, total) => {
     const rate = loaded / Math.max(0.001, (performance.now() - t0) / 1000);
     if (total) {
+      loaded = Math.min(loaded, total); // Pages liefert ggf. gzip: Content-Length ist dann die komprimierte Größe
       bar.style.width = `${(100 * loaded / total).toFixed(1)}%`;
       const rest = Math.max(0, (total - loaded) / rate);
       $("loadNum").textContent = `${MB(loaded)} / ${MB(total)} MB` + (loaded > 2e6 ? ` · noch ${Math.ceil(rest)} s` : "");
