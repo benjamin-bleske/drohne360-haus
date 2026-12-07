@@ -20,9 +20,10 @@ Im Panel oben links lassen sich die 7 Aufnahmesequenzen (2 Drohnenflüge, 5 Wege
 
 | Datei | Inhalt |
 |---|---|
-| `splat.sog` | `a.ply` unverändert: 4 589 032 Gaussians, SH-Grad 3, 66 MB (PlayCanvas SOG v2, komprimiert) |
+| `splat.sog` | `a.ply`, gleichmäßig auf 50 % ausgedünnt: 2 294 516 Gaussians, SH-Grad 3, 34 MB (PlayCanvas SOG v2) |
 | `index.html` | Viewer |
 | `trajectory.json` | 1536 Kamerapositionen und Blickrichtungen aus COLMAP (`sparse/0/images.bin`), im Koordinatensystem von `a.ply` |
+| `tools/opacity_to_logit.py` | wandelt die Deckkraft nach dem Ausdünnen ins Standardformat um |
 | `tools/sfm_trajectory.py` | erzeugt `trajectory.json` |
 | `tools/a_from_splat.json` | Transformation Trainingsframe (`splat.ply`, = SfM-Welt) → `a.ply` |
 
@@ -30,7 +31,13 @@ Quelle ist `a.ply` (1,08 GB, nicht im Repo).
 
 ## Erzeugen
 
-    npx @playcanvas/splat-transform@3.9.0 a.ply splat.sog
+    npx @playcanvas/splat-transform@3.13.1 a.ply -d 50% half.ply           # ausdünnen (behält SH)
+    python3 tools/opacity_to_logit.py half.ply half_std.ply
+    npx @playcanvas/splat-transform@3.9.0 --webp-effort 9 half_std.ply splat.sog
+
+Größe und Qualität: alle Gaussians 66 MB, 50 % 34 MB, 25 % 18 MB. Bei 50 % bleiben Solarmodule, Dachziegel und
+Fenster in der Nahansicht klar, feines Laub wird etwas weicher; bei 25 % verwischt das Modulraster.
+Verlustfrei ist die SOG kaum kleiner zu bekommen (`--webp-effort 9`: −0,1 %), ohne SH-Bänder wären es nur −16 %.
 
     python3 tools/sfm_trajectory.py sparse/0/images.bin tools/a_from_splat.json trajectory.json
 
