@@ -20,19 +20,17 @@ Im Panel oben links lassen sich die 7 Aufnahmesequenzen (2 Drohnenflüge, 5 Wege
 
 | Datei | Inhalt |
 |---|---|
-| `splat.sog` | 4,57 Mio. Gaussians, SH-Grad 3, 66 MB (PlayCanvas SOG v2, komprimiert) |
+| `splat.sog` | `a.ply` unverändert: 4 589 032 Gaussians, SH-Grad 3, 66 MB (PlayCanvas SOG v2, komprimiert) |
 | `index.html` | Viewer |
 | `trajectory.json` | 1536 Kamerapositionen und Blickrichtungen aus COLMAP (`sparse/0/images.bin`), im Koordinatensystem von `a.ply` |
-| `tools/edge_filter.py` | entfernt große Gaussians am Szenenrand (Himmelsschlieren) |
 | `tools/sfm_trajectory.py` | erzeugt `trajectory.json` |
 | `tools/a_from_splat.json` | Transformation Trainingsframe (`splat.ply`, = SfM-Welt) → `a.ply` |
 
-Quelle ist `a.ply` (4,59 Mio. Gaussians, 1,08 GB, nicht im Repo).
+Quelle ist `a.ply` (1,08 GB, nicht im Repo).
 
 ## Erzeugen
 
-    python3 tools/edge_filter.py a.ply edge.ply 6 0.1      # 18 750 Rand-Gaussians > 0,1 entfernt (Radius > 6)
-    npx @playcanvas/splat-transform@3.9.0 edge.ply splat.sog
+    npx @playcanvas/splat-transform@3.9.0 a.ply splat.sog
 
     python3 tools/sfm_trajectory.py sparse/0/images.bin tools/a_from_splat.json trajectory.json
 
