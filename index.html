@@ -6,8 +6,28 @@
 <title>Drohne360 – Haus</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
-  #msg { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
-  #dl { position: fixed; left: 12px; bottom: 12px; font-size: 14px; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: #111; z-index: 2; transition: opacity .4s; }
+  #load.done { opacity: 0; pointer-events: none; }
+  #load .box { width: min(420px, 80vw); }
+  #load .label { font-size: 14px; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 12px; }
+  #load .num { font-variant-numeric: tabular-nums; color: #aaa; }
+  #load .track { height: 6px; background: #2a2a2a; border-radius: 3px; overflow: hidden; }
+  #load .bar { height: 100%; width: 0; background: #6cb4ff; transition: width .15s; }
+  #load .bar.busy { width: 100% !important; background: linear-gradient(90deg, #2a2a2a, #6cb4ff, #2a2a2a); background-size: 200% 100%; animation: slide 1.2s linear infinite; }
+  @keyframes slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+  #panel { position: fixed; left: 12px; top: 12px; background: rgba(20,20,20,.82); border: 1px solid #333; border-radius: 8px;
+           padding: 10px 12px; font-size: 13px; line-height: 1.6; max-width: 290px; }
+  #panel h1 { font-size: 14px; margin: 0 0 4px; font-weight: 600; }
+  #panel label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+  #panel .sw { width: 14px; height: 4px; border-radius: 2px; flex: none; }
+  #panel .n { color: #999; margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+  #panel .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  #panel select, #panel button { font: inherit; background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; }
+  #panel button { cursor: pointer; }
+  #panel button:hover { background: #383838; }
+  #panel .hint { color: #999; font-size: 12px; margin-top: 6px; line-height: 1.4; }
+  #panel summary { cursor: pointer; font-weight: 600; }
+  #dl { position: fixed; left: 12px; bottom: 12px; font-size: 13px; }
   #dl a { color: #9cf; }
 </style>
 <script type="importmap">
@@ -19,13 +39,31 @@
 </script>
 </head>
 <body>
-<div id="msg">Lade 3D-Szene (66 MB) …</div>
+<div id="load"><div class="box">
+  <div class="label"><span id="loadText">Lade 3D-Szene …</span><span class="num" id="loadNum"></span></div>
+  <div class="track"><div class="bar" id="loadBar"></div></div>
+</div></div>
+
+<div id="panel">
+  <h1>Drohne360 – Haus</h1>
+  <details open>
+    <summary>Kameratrajektorie (SfM)</summary>
+    <div id="seqs"></div>
+    <div class="row">
+      <select id="flySeq"></select>
+      <button id="fly">Flug abspielen</button>
+    </div>
+    <div class="hint">Die Kamera folgt der rekonstruierten Bahn mit der Blickrichtung der Aufnahme. Klick, Mausrad oder Esc beendet.</div>
+  </details>
+</div>
 <div id="dl"><a href="splat.sog" download>splat.sog herunterladen</a></div>
+
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 
+const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -39,26 +77,150 @@ scene.add(new SparkRenderer({ renderer, blurAmount: 0.1 }));
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxDistance = 30;
+// Startansicht: Schrägblick von oben auf das Haus
+controls.target.set(0.3, 5.2, -1.5);
+camera.position.set(4, 9.5, 5);
+controls.update();
 
-const splat = new SplatMesh({ url: "splat.sog" });
-splat.quaternion.set(1, 0, 0, 0); // 180° um X: Trainingsframe ist Y-unten
-scene.add(splat);
+// Splat und Trajektorie liegen im Trainingsframe (Y-unten): gemeinsam 180° um X drehen
+const world = new THREE.Group();
+world.quaternion.set(1, 0, 0, 0);
+scene.add(world);
 
-splat.initialized.then(() => {
-    document.getElementById("msg").remove();
-    // Startansicht: Schrägblick von oben auf das Haus (Szenenmitte)
-    controls.target.set(0.3, 5.2, -1.5);
-    camera.position.set(4, 9.5, 5);
-    controls.update();
-  })
-  .catch(e => { console.error(e); document.getElementById("msg").textContent = "Fehler: " + (e?.message || e); });
+// ---------- Laden mit Fortschritt ----------
+const MB = (b) => (b / 1e6).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+async function fetchWithProgress(url, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const total = +res.headers.get("Content-Length") || 0;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.length;
+    onProgress(loaded, total);
+  }
+  const bytes = new Uint8Array(loaded);
+  let off = 0;
+  for (const c of chunks) { bytes.set(c, off); off += c.length; }
+  return bytes;
+}
+
+async function loadSplat() {
+  const bar = $("loadBar");
+  const t0 = performance.now();
+  const bytes = await fetchWithProgress("splat.sog", (loaded, total) => {
+    const rate = loaded / Math.max(0.001, (performance.now() - t0) / 1000);
+    if (total) {
+      bar.style.width = `${(100 * loaded / total).toFixed(1)}%`;
+      const rest = Math.max(0, (total - loaded) / rate);
+      $("loadNum").textContent = `${MB(loaded)} / ${MB(total)} MB` + (loaded > 2e6 ? ` · noch ${Math.ceil(rest)} s` : "");
+    } else {
+      $("loadNum").textContent = `${MB(loaded)} MB`;
+    }
+  });
+  $("loadText").textContent = "Entpacke Splats …";
+  $("loadNum").textContent = "";
+  bar.classList.add("busy");
+  const splat = new SplatMesh({ fileBytes: bytes, fileName: "splat.sog" });
+  world.add(splat);
+  await splat.initialized;
+  // Ladebildschirm erst ausblenden, wenn die Splats auf der GPU sind und gezeichnet werden
+  for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame);
+  $("load").classList.add("done");
+}
+loadSplat().catch((e) => {
+  console.error(e);
+  $("loadText").textContent = "Fehler: " + (e?.message || e);
+  $("loadBar").classList.remove("busy");
+});
+
+// ---------- SfM-Trajektorie ----------
+const COLORS = { DJI_0004: "#ff9f1c", DJI_0005: "#ffd23f" };
+const CAM360 = ["#4cc9f0", "#b388ff", "#f72585", "#80ed99", "#ffffff"];
+const tracks = [];
+const label = (seq) => (seq.kind === "drohne" ? `Drohne ${seq.name.slice(4)}` : `360° Kamera ${seq.name.slice(-3)}`);
+
+async function loadTrajectory() {
+  const data = await (await fetch("trajectory.json")).json();
+  let i360 = 0;
+  for (const seq of data.sequences) {
+    const color = new THREE.Color(COLORS[seq.name] ?? CAM360[i360++ % CAM360.length]);
+    const pts = seq.positions.map((p) => new THREE.Vector3(...p));
+    const group = new THREE.Group();
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85, depthTest: false }));
+    const dots = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 4, sizeAttenuation: false, depthTest: false }));
+    line.renderOrder = dots.renderOrder = 10;
+    group.add(line, dots);
+    world.add(group);
+    tracks.push({ seq, group, pts, fwd: seq.forward.map((f) => new THREE.Vector3(...f)) });
+
+    const row = document.createElement("label");
+    row.innerHTML = `<input type="checkbox" checked><span class="sw" style="background:#${color.getHexString()}"></span>${label(seq)}<span class="n">${pts.length} Bilder</span>`;
+    row.querySelector("input").onchange = (e) => { group.visible = e.target.checked; };
+    $("seqs").appendChild(row);
+    $("flySeq").appendChild(new Option(label(seq), tracks.length - 1));
+  }
+  $("flySeq").value = Math.max(0, tracks.findIndex((t) => t.seq.name === "DJI_0004"));
+}
+loadTrajectory().catch((e) => { console.error(e); $("seqs").textContent = "Trajektorie nicht geladen"; });
+
+// ---------- Flug abspielen ----------
+let flight = null;
+function startFlight() {
+  const tr = tracks[+$("flySeq").value];
+  if (!tr) return;
+  world.updateMatrixWorld(true);
+  const curve = new THREE.CatmullRomCurve3(tr.pts.map((v) => v.clone().applyMatrix4(world.matrixWorld)), false, "centripetal");
+  const fwd = tr.fwd.map((v) => v.clone().applyQuaternion(world.quaternion).normalize());
+  // Bilder wurden mit 6 fps (Drohne) bzw. 2 fps (360°) entnommen: ungefähr Echtzeit, mindestens 15 s
+  const seconds = Math.max(15, tr.pts.length / (tr.seq.kind === "drohne" ? 6 : 2));
+  flight = { curve, fwd, seconds, t0: performance.now(), look: fwd[0].clone() };
+  controls.enabled = false;
+  $("fly").textContent = "Stopp";
+}
+function stopFlight() {
+  if (!flight) return;
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  controls.target.copy(camera.position).addScaledVector(dir, 3);
+  camera.up.set(0, 1, 0);
+  flight = null;
+  controls.enabled = true;
+  controls.update();
+  $("fly").textContent = "Flug abspielen";
+}
+$("fly").onclick = () => (flight ? stopFlight() : startFlight());
+addEventListener("keydown", (e) => { if (e.key === "Escape") stopFlight(); });
+renderer.domElement.addEventListener("pointerdown", stopFlight);
+renderer.domElement.addEventListener("wheel", stopFlight, { passive: true });
+
+function updateFlight(now) {
+  const u = Math.min(1, (now - flight.t0) / 1000 / flight.seconds);
+  camera.position.copy(flight.curve.getPointAt(u));
+  // Blickrichtung aus dem SfM, zwischen Bildern interpoliert und geglättet
+  const f = flight.fwd, x = u * (f.length - 1), i = Math.floor(x);
+  const target = f[i].clone().lerp(f[Math.min(i + 1, f.length - 1)], x - i).normalize();
+  flight.look.lerp(target, 0.08).normalize();
+  camera.up.set(0, 1, 0);
+  camera.lookAt(camera.position.clone().add(flight.look));
+  if (u >= 1) stopFlight();
+}
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop((now) => {
+  if (flight) updateFlight(now); else controls.update();
+  renderer.render(scene, camera);
+});
 </script>
 </body>
 </html>
