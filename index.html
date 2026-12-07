@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drohne360 – Haus</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  #dl { position: fixed; left: 12px; bottom: 12px; font-size: 14px; }
+  #dl a { color: #9cf; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+  "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.3.1/dist/spark.module.js"
+} }
+</script>
+</head>
+<body>
+<div id="msg">Lade 3D-Szene (72 MB) …</div>
+<div id="dl"><a href="splat.sog" download>splat.sog herunterladen</a></div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 1000);
+scene.add(new SparkRenderer({ renderer }));
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxDistance = 30;
+
+const splat = new SplatMesh({ url: "splat.sog" });
+splat.quaternion.set(1, 0, 0, 0); // 180° um X: Trainingsframe ist Y-unten
+scene.add(splat);
+
+splat.initialized.then(() => {
+    document.getElementById("msg").remove();
+    // Startansicht: Schrägblick von oben auf das Haus (Szenenmitte)
+    controls.target.set(0.3, 5.2, -1.5);
+    camera.position.set(4, 9.5, 5);
+    controls.update();
+  })
+  .catch(e => { console.error(e); document.getElementById("msg").textContent = "Fehler: " + (e?.message || e); });
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
